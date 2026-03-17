@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Continual Learning Code</title>
+
+    <style>
+        body {
+            background: #0f172a;
+            color: white;
+            font-family: Arial, sans-serif;
+            padding: 20px;
+        }
+
+        h1 {
+            text-align: center;
+        }
+
+        .container {
+            position: relative;
+            max-width: 1000px;
+            margin: auto;
+        }
+
+        pre {
+            background: #1e293b;
+            padding: 20px;
+            border-radius: 10px;
+            overflow-x: auto;
+            font-size: 14px;
+        }
+
+        button {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: #22c55e;
+            border: none;
+            padding: 8px 12px;
+            color: white;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #16a34a;
+        }
+    </style>
+</head>
+
+<body>
+
+<h1>Continual Learning using Incremental Tasks (MNIST)</h1>
+
+<div class="container">
+    <button onclick="copyCode()">Copy</button>
+
+<pre id="codeBlock">
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torchvision import datasets, transforms
+from torch.utils.data import DataLoader, Subset
+import matplotlib.pyplot as plt
+
+TASKS = [(0,1), (2,3), (4,5)]
+BATCH_SIZE = 64
+EPOCHS = 2
+LR = 0.01
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+transform = transforms.Compose([transforms.ToTensor()])
+
+train_dataset = datasets.MNIST(root='./data', train=True, download=True, transform=transform)
+test_dataset = datasets.MNIST(root='./data', train=False, download=True, transform=transform)
+
+class MLP(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.fc1 = nn.Linear(28*28, 128)
+        self.relu = nn.ReLU()
+        self.fc2 = nn.Linear(128, 2)
+
+    def forward(self, x):
+        x = x.view(x.size(0), -1)
+        x = self.relu(self.fc1(x))
+        x = self.fc2(x)
+        return x
+
+model = MLP().to(device)
+criterion = nn.CrossEntropyLoss()
+
+task_accuracies = []
+
+for task_id, (t_min, t_max) in enumerate(TASKS):
+    print(f"\nTraining Task {task_id+1}: digits {t_min}-{t_max}")
+
+    train_idx = [i for i, label in enumerate(train_dataset.targets) if t_min <= label <= t_max]
+    test_idx = [i for i, label in enumerate(test_dataset.targets) if t_min <= label <= t_max]
+
+    train_loader = DataLoader(Subset(train_dataset, train_idx), batch_size=BATCH_SIZE, shuffle=True)
+
+    model.fc2 = nn.Linear(128, 2).to(device)
+    optimizer = optim.Adam(model.parameters(), lr=LR)
+
+    for epoch in range(EPOCHS):
+        model.train()
+        for x, y in train_loader:
+            x, y = x.to(device), (y - t_min).to(device)
+
+            optimizer.zero_grad()
+            output = model(x)
+            loss = criterion(output, y)
+
+            loss.backward()
+            optimizer.step()
+
+    accuracies = []
+
+    for e_min, e_max in TASKS[:task_id+1]:
+        eval_idx = [i for i, label in enumerate(test_dataset.targets) if e_min <= label <= e_max]
+        eval_loader = DataLoader(Subset(test_dataset, eval_idx), batch_size=BATCH_SIZE)
+
+        correct, total = 0, 0
+        model.eval()
+
+        with torch.no_grad():
+            for x, y in eval_loader:
+                x, y = x.to(device), (y - e_min).to(device)
+                pred = model(x).argmax(dim=1)
+
+                correct += (pred == y).sum().item()
+                total += y.size(0)
+
+        accuracies.append(correct / total)
+
+    task_accuracies.append(accuracies)
+
+plt.figure(figsize=(6,4))
+
+for i in range(len(TASKS)):
+    acc_list = [task_accuracies[t][i] if i < len(task_accuracies[t]) else None for t in range(len(task_accuracies))]
+    plt.plot(range(1, len(acc_list)+1), acc_list, marker='o', label=f'Task {i+1}')
+
+plt.xlabel("After Training Task")
+plt.ylabel("Accuracy")
+plt.title("Continual Learning: Task-wise Accuracy")
+plt.legend()
+plt.grid(True)
+plt.show()
+</pre>
+
+</div>
+
+<script>
+function copyCode() {
+    const code = document.getElementById("codeBlock").innerText;
+    navigator.clipboard.writeText(code).then(() => {
+        alert("Code copied successfully!");
+    });
+}
+</script>
+
+</body>
+</html>
